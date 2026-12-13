@@ -1,0 +1,99 @@
+BR-RTR · EcoRouter. Из режима > введи enable. Блоки начинаются в режиме #.
+show port brief
+По схеме te0 ведёт к ISP, te1 в LAN.
+У BR-SRV и te1 один мост без тегов.
+
+1, 2, 4 · Адреса и привязка портов
+
+configure terminal
+hostname br-rtr
+ip domain-name au-team.irpo
+interface isp
+ip address 172.16.2.2/28
+exit
+ip route 0.0.0.0/0 172.16.2.1
+port te0
+service-instance te0/isp
+encapsulation untagged
+connect ip interface isp
+exit
+exit
+interface int1
+ip address 192.168.0.1/28
+exit
+port te1
+service-instance te1/int1
+encapsulation untagged
+connect ip interface int1
+exit
+exit
+write memory
+exit
+show ip interface brief
+show ip route static
+ping 172.16.2.1
+ping 1.1.1.1
+
+3 · Локальный администратор. Подставь пароль из задания.
+
+configure terminal
+username net_admin
+password <PASSWORD>
+role admin
+exit
+write memory
+exit
+
+6 · Сначала проверь путь к соседу через ISP
+ping 172.16.1.2
+
+configure terminal
+interface tunnel.0
+ip address 10.10.10.2/30
+ip tunnel 172.16.2.2 172.16.1.2 mode gre
+exit
+write memory
+exit
+После настройки обоих концов
+ping 10.10.10.1
+
+7 · OSPF. Замени <KEY> на общий учебный ключ.
+
+configure terminal
+router ospf 1
+ospf router-id 10.10.10.2
+passive-interface default
+no passive-interface tunnel.0
+network 10.10.10.0/30 area 0
+network 192.168.0.0/28 area 0
+exit
+interface tunnel.0
+ip ospf authentication message-digest
+ip ospf message-digest-key 1 md5 <KEY>
+exit
+write memory
+exit
+show ip ospf neighbor
+show ip route
+
+8 · NAT для локальных устройств
+
+configure terminal
+interface isp
+ip nat outside
+exit
+interface int1
+ip nat inside
+exit
+ip nat pool BR-Net 192.168.0.1-192.168.0.14
+ip nat source dynamic inside-to-outside pool BR-Net overload interface isp
+write memory
+exit
+
+11 · Часовой пояс
+
+configure terminal
+ntp timezone utc+3
+write memory
+exit
+show ntp timezone

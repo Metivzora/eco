@@ -1,0 +1,13 @@
+Модуль 1 · Самопроверка по результату
+01  Имя и адреса. hostname, ip -br addr, ip route. На EcoRouter show ip interface brief и show ip route. У BR-SRV шлюз 192.168.0.1.
+02  С HQ-RTR ping 172.16.1.1, с BR-RTR ping 172.16.2.1, затем на обоих ping 1.1.1.1. Маршрут по умолчанию 0.0.0.0/0. На ISP sysctl net.ipv4.ip_forward должен вернуть 1.
+03  На обоих серверах id sshuser и sudo -n whoami от sshuser. На обоих роутерах проверь вход net_admin и роль admin.
+04  С HQ-CLI пингуются 192.168.200.1 и 192.168.100.2. На HQ-RTR проверь метки 100, 200, 999 и адрес 192.168.99.1/29 на vl999.
+05  Проверь баннер и вход sshuser на 2026. Сверь MaxAuthTries 2, AllowUsers и порт через sshd -T.
+06  С HQ-RTR ping 172.16.2.2 и ping 10.10.10.2. С BR-RTR ping 172.16.1.2 и ping 10.10.10.1.
+07  show ip ospf neighbor показывает FULL через tunnel.0. В show ip route на HQ ищи 192.168.0.0/28, на BR сети VLAN главного офиса. С BR-SRV ping -c 3 192.168.100.2.
+08  На обоих серверах и клиенте ping -c 3 1.1.1.1. Если работает только на роутерах, проверь шлюзы серверов и NAT inside/outside.
+09  HQ-CLI получил по DHCP маску /24, DNS 192.168.100.2, домен au-team.irpo, шлюз 192.168.200.1.
+10  host hq-cli.au-team.irpo 192.168.100.2 и обратная проверка host IP_КЛИЕНТА 192.168.100.2. Проверь также внешнее имя.
+11  timedatectl на Linux, show ntp timezone на EcoRouter. Для Краснодара UTC+3.
+Отчёт по методичке. Внеси адреса, VLAN, параметры туннеля, OSPF с методом аутентификации и параметры DHCP. Секреты в публичный Git не добавляй.

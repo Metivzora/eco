@@ -1,0 +1,29 @@
+HQ-CLI · ALT Linux, root
+1 · Адресация. Для etcnet проверь имя адаптера и подставь его вместо ens18.
+hostnamectl set-hostname hq-cli.au-team.irpo
+ip -br link
+cd /etc/net/ifaces/ens18
+Продолжай после успешного cd. В options задай TYPE=eth и BOOTPROTO=static отдельными строками.
+vim options
+echo 192.168.200.2/24 > ipv4address
+echo 'default via 192.168.200.1' > ipv4route
+systemctl restart network
+ip -br addr
+ip route
+ping -c 3 192.168.200.1
+
+4 · В Proxmox у адаптера клиента VLAN Tag 200. Проверь связь с сервером.
+ping -c 3 192.168.100.2
+5 · Вход с клиента
+ssh -p 2026 sshuser@192.168.100.2
+9 · После настройки DHCP на HQ-RTR в Центре управления системой выбери автоматическое получение IPv4 и DNS по DHCP и переподключи интерфейс. Если интерфейс уже под управлением NetworkManager, все параметры IPv4 меняй в его профиле.
+ip -br addr
+ip route
+cat /etc/resolv.conf
+Ожидается 192.168.200.2–254/24, шлюз 192.168.200.1, DNS 192.168.100.2, домен au-team.irpo.
+10 · Сверь адрес аренды с A и PTR в DNS.
+getent hosts hq-srv.au-team.irpo
+
+11 · Часовой пояс для Краснодара
+timedatectl set-timezone Europe/Moscow
+timedatectl
