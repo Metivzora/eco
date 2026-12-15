@@ -94,13 +94,9 @@ if [[ ${1:-} == --sample ]]; then
     key='<KEY>'
     out=tasks
 else
-    read -rsp 'Lab account password: ' password
-    echo
-    read -rsp 'Shared OSPF key: ' key
-    echo
-    for secret in "$password" "$key"; do
-        [[ $secret =~ ^[a-zA-Z0-9@._-]{8,16}$ ]] || fail 'Use 8-16 characters: letters, digits, @._-'
-    done
+    # Public training credentials from the lab assignment.
+    password='P@ssw0rd'
+    key='P@ssw0rd'
     out=local
 fi
 stage=$(mktemp -d ./.lab.XXXXXXXX)
