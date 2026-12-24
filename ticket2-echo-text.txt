@@ -1,0 +1,484 @@
+===== ISP =====
+bash -e -o pipefail <<'END_ISP'
+test "$(id -u)" = 0
+ip link show ens18 >/dev/null
+hostnamectl set-hostname isp.au-team.irpo
+timedatectl set-timezone Europe/Moscow
+backup=$(mktemp -d /root/ticket2.XXXXXXXX)
+echo "$backup"
+cp -a /etc/net "$backup/"
+ip link show ens18 >/dev/null
+mkdir -p /etc/net/ifaces/ens18/
+echo TYPE=eth > /etc/net/ifaces/ens18/options
+echo BOOTPROTO=dhcp >> /etc/net/ifaces/ens18/options
+echo ONBOOT=yes >> /etc/net/ifaces/ens18/options
+if test -f /etc/net/ifaces/ens18/ipv4address; then mv /etc/net/ifaces/ens18/ipv4address "$backup/ens18-ipv4address"; fi
+if test -f /etc/net/ifaces/ens18/ipv4route; then mv /etc/net/ifaces/ens18/ipv4route "$backup/ens18-ipv4route"; fi
+ip link show ens19 >/dev/null
+mkdir -p /etc/net/ifaces/ens19/
+echo TYPE=eth > /etc/net/ifaces/ens19/options
+echo BOOTPROTO=static >> /etc/net/ifaces/ens19/options
+echo ONBOOT=yes >> /etc/net/ifaces/ens19/options
+echo 172.16.12.1/30 > /etc/net/ifaces/ens19/ipv4address
+ip link show ens20 >/dev/null
+mkdir -p /etc/net/ifaces/ens20/
+echo TYPE=eth > /etc/net/ifaces/ens20/options
+echo BOOTPROTO=static >> /etc/net/ifaces/ens20/options
+echo ONBOOT=yes >> /etc/net/ifaces/ens20/options
+echo 172.16.22.1/30 > /etc/net/ifaces/ens20/ipv4address
+systemctl restart network
+ip -br -4 addr
+ip route
+grep -Fqx 'net.ipv4.ip_forward = 1' /etc/net/sysctl.conf || echo 'net.ipv4.ip_forward = 1' >> /etc/net/sysctl.conf
+sysctl -w net.ipv4.ip_forward=1
+apt-get update </dev/null
+apt-get install -y iptables </dev/null
+iptables -t nat -C POSTROUTING -s 172.16.12.0/30 -o ens18 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s 172.16.12.0/30 -o ens18 -j MASQUERADE
+iptables -t nat -C POSTROUTING -s 172.16.22.0/30 -o ens18 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -s 172.16.22.0/30 -o ens18 -j MASQUERADE
+iptables-save > /etc/sysconfig/iptables
+systemctl enable --now iptables
+iptables -t nat -S POSTROUTING
+echo ISP-DONE
+END_ISP
+
+===== HQ-RTR =====
+configure terminal
+hostname hq-rtr
+ip domain-name au-team.irpo
+interface vl10
+ip address 192.168.1.1/28
+exit
+interface vl20
+ip address 192.168.2.1/29
+exit
+interface vl90
+ip address 192.168.3.1/30
+exit
+interface isp
+ip address 172.16.12.2/30
+exit
+ip route 0.0.0.0/0 172.16.12.1
+port te0
+service-instance te0/isp
+encapsulation untagged
+connect ip interface isp
+exit
+exit
+username net_admin
+password P@ssw0rd
+role admin
+exit
+port te1
+service-instance te1/vl10
+encapsulation dot1q 10 exact
+rewrite pop 1
+connect ip interface vl10
+exit
+exit
+port te1
+service-instance te1/vl20
+encapsulation dot1q 20 exact
+rewrite pop 1
+connect ip interface vl20
+exit
+exit
+port te1
+service-instance te1/vl90
+encapsulation dot1q 90 exact
+rewrite pop 1
+connect ip interface vl90
+exit
+exit
+interface tunnel.0
+ip address 10.10.10.1/30
+ip tunnel 172.16.12.2 172.16.22.2 mode gre
+exit
+router ospf 1
+ospf router-id 10.10.10.1
+passive-interface default
+no passive-interface tunnel.0
+network 10.10.10.0/30 area 0
+network 192.168.1.0/28 area 0
+network 192.168.2.0/29 area 0
+network 192.168.3.0/30 area 0
+exit
+interface tunnel.0
+ip ospf authentication message-digest
+ip ospf message-digest-key 1 md5 P@ssw0rd
+exit
+interface isp
+ip nat outside
+exit
+interface vl10
+ip nat inside
+exit
+ip nat pool VLAN10 192.168.1.1-192.168.1.14
+ip nat source dynamic inside-to-outside pool VLAN10 overload interface isp
+interface vl20
+ip nat inside
+exit
+ip nat pool VLAN20 192.168.2.1-192.168.2.6
+ip nat source dynamic inside-to-outside pool VLAN20 overload interface isp
+interface vl90
+ip nat inside
+exit
+ip nat pool VLAN90 192.168.3.1-192.168.3.2
+ip nat source dynamic inside-to-outside pool VLAN90 overload interface isp
+ip pool VLAN20 192.168.2.2-192.168.2.6
+dhcp-server 1
+pool VLAN20 1
+mask 29
+gateway 192.168.2.1
+dns 192.168.1.2
+domain-name au-team.irpo
+exit
+exit
+interface vl20
+dhcp-server 1
+exit
+ntp timezone utc+3
+exit
+write memory
+
+===== BR-RTR =====
+configure terminal
+hostname br-rtr
+ip domain-name au-team.irpo
+interface int1
+ip address 192.168.4.1/29
+exit
+port te1
+service-instance te1/int1
+encapsulation untagged
+connect ip interface int1
+exit
+exit
+interface isp
+ip address 172.16.22.2/30
+exit
+ip route 0.0.0.0/0 172.16.22.1
+port te0
+service-instance te0/isp
+encapsulation untagged
+connect ip interface isp
+exit
+exit
+username net_admin
+password P@ssw0rd
+role admin
+exit
+interface tunnel.0
+ip address 10.10.10.2/30
+ip tunnel 172.16.22.2 172.16.12.2 mode gre
+exit
+router ospf 1
+ospf router-id 10.10.10.2
+passive-interface default
+no passive-interface tunnel.0
+network 10.10.10.0/30 area 0
+network 192.168.4.0/29 area 0
+exit
+interface tunnel.0
+ip ospf authentication message-digest
+ip ospf message-digest-key 1 md5 P@ssw0rd
+exit
+interface isp
+ip nat outside
+exit
+interface int1
+ip nat inside
+exit
+ip nat pool BR-Net 192.168.4.1-192.168.4.6
+ip nat source dynamic inside-to-outside pool BR-Net overload interface isp
+ntp timezone utc+3
+exit
+write memory
+
+===== HQ-SRV =====
+bash -e -o pipefail <<'END_HQ_SRV'
+test "$(id -u)" = 0
+ip link show ens18 >/dev/null
+hostnamectl set-hostname hq-srv.au-team.irpo
+timedatectl set-timezone Europe/Moscow
+backup=$(mktemp -d /root/ticket2.XXXXXXXX)
+echo "$backup"
+cp -a /etc/net "$backup/"
+ip link show ens18 >/dev/null
+mkdir -p /etc/net/ifaces/ens18/
+echo TYPE=eth > /etc/net/ifaces/ens18/options
+echo BOOTPROTO=static >> /etc/net/ifaces/ens18/options
+echo ONBOOT=yes >> /etc/net/ifaces/ens18/options
+echo 192.168.1.2/28 > /etc/net/ifaces/ens18/ipv4address
+echo 'default via 192.168.1.1' > /etc/net/ifaces/ens18/ipv4route
+echo 'nameserver 77.88.8.7' > /etc/net/ifaces/ens18/resolv.conf
+systemctl restart network
+ip -br -4 addr
+ip route
+apt-get update </dev/null
+apt-get install -y openssh-server python3 sudo </dev/null
+id user >/dev/null 2>&1 || useradd -m user
+echo 'user:P@ssw0rd' | chpasswd
+usermod -aG wheel user
+cp -p /etc/sudoers "$backup/"
+grep -Fqx 'user ALL=(ALL:ALL) NOPASSWD: ALL' /etc/sudoers || echo 'user ALL=(ALL:ALL) NOPASSWD: ALL' >> /etc/sudoers
+visudo -c || { cp -p "$backup/sudoers" /etc/sudoers; exit 1; }
+cp -p /etc/openssh/sshd_config "$backup/"
+echo 'Authorized access only' > /etc/openssh/ssh-banner
+echo 'Port 2026' > /etc/openssh/sshd_config
+echo 'Banner /etc/openssh/ssh-banner' >> /etc/openssh/sshd_config
+grep -Eiv '^[[:space:]]*(Port|Banner)[[:space:]=]' "$backup/sshd_config" >> /etc/openssh/sshd_config || test $? = 1
+sshd -t || { cp -p "$backup/sshd_config" /etc/openssh/sshd_config; exit 1; }
+systemctl enable sshd
+systemctl restart sshd
+apt-get install -y bind bind-utils </dev/null
+cp -a /var/lib/bind/etc "$backup/bind"
+mkdir -p /var/lib/bind/etc/zone
+echo 'options {' > /var/lib/bind/etc/options.conf
+echo '    directory "/etc/zone";' >> /var/lib/bind/etc/options.conf
+echo '    listen-on { 127.0.0.1; 192.168.1.2; };' >> /var/lib/bind/etc/options.conf
+echo '    allow-query { localhost; 192.168.1.0/28; 192.168.2.0/29; 192.168.3.0/30; 192.168.4.0/29; };' >> /var/lib/bind/etc/options.conf
+echo '    recursion yes;' >> /var/lib/bind/etc/options.conf
+echo '    forwarders { 77.88.8.7; 77.88.8.3; };' >> /var/lib/bind/etc/options.conf
+echo '};' >> /var/lib/bind/etc/options.conf
+grep -Fqx 'include "/etc/ticket2.conf";' /var/lib/bind/etc/rfc1912.conf || echo 'include "/etc/ticket2.conf";' >> /var/lib/bind/etc/rfc1912.conf
+echo 'zone "au-team.irpo" { type master; file "au-team.irpo"; };' > /var/lib/bind/etc/ticket2.conf
+echo 'zone "1.168.192.in-addr.arpa" { type master; file "1.168.192.in-addr.arpa"; };' >> /var/lib/bind/etc/ticket2.conf
+echo 'zone "2.168.192.in-addr.arpa" { type master; file "2.168.192.in-addr.arpa"; };' >> /var/lib/bind/etc/ticket2.conf
+echo 'zone "4.168.192.in-addr.arpa" { type master; file "4.168.192.in-addr.arpa"; };' >> /var/lib/bind/etc/ticket2.conf
+echo 'zone "12.16.172.in-addr.arpa" { type master; file "12.16.172.in-addr.arpa"; };' >> /var/lib/bind/etc/ticket2.conf
+echo 'zone "22.16.172.in-addr.arpa" { type master; file "22.16.172.in-addr.arpa"; };' >> /var/lib/bind/etc/ticket2.conf
+echo 'zone "3.168.192.in-addr.arpa" { type master; file "3.168.192.in-addr.arpa"; };' >> /var/lib/bind/etc/ticket2.conf
+echo 'zone "10.10.10.in-addr.arpa" { type master; file "10.10.10.in-addr.arpa"; };' >> /var/lib/bind/etc/ticket2.conf
+echo '$TTL 3600' > /var/lib/bind/etc/zone/au-team.irpo
+echo '@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )' >> /var/lib/bind/etc/zone/au-team.irpo
+echo '@ IN NS hq-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'hq-srv IN A 192.168.1.2' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'hq-rtr IN A 192.168.1.1' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'hq-cli IN A 192.168.2.2' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'br-srv IN A 192.168.4.2' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'br-rtr IN A 192.168.4.1' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'isp IN A 172.16.12.1' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'isp-br IN A 172.16.22.1' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'hq-wan IN A 172.16.12.2' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'br-wan IN A 172.16.22.2' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'mgmt-gw IN A 192.168.3.1' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'hq-gre IN A 10.10.10.1' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'br-gre IN A 10.10.10.2' >> /var/lib/bind/etc/zone/au-team.irpo
+echo 'web IN CNAME hq-srv' >> /var/lib/bind/etc/zone/au-team.irpo
+chgrp named /var/lib/bind/etc/zone/au-team.irpo
+chmod 640 /var/lib/bind/etc/zone/au-team.irpo
+echo '$TTL 3600' > /var/lib/bind/etc/zone/1.168.192.in-addr.arpa
+echo '@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )' >> /var/lib/bind/etc/zone/1.168.192.in-addr.arpa
+echo '@ IN NS hq-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/1.168.192.in-addr.arpa
+echo '2 IN PTR hq-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/1.168.192.in-addr.arpa
+echo '1 IN PTR hq-rtr.au-team.irpo.' >> /var/lib/bind/etc/zone/1.168.192.in-addr.arpa
+chgrp named /var/lib/bind/etc/zone/1.168.192.in-addr.arpa
+chmod 640 /var/lib/bind/etc/zone/1.168.192.in-addr.arpa
+echo '$TTL 3600' > /var/lib/bind/etc/zone/2.168.192.in-addr.arpa
+echo '@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )' >> /var/lib/bind/etc/zone/2.168.192.in-addr.arpa
+echo '@ IN NS hq-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/2.168.192.in-addr.arpa
+echo '2 IN PTR hq-cli.au-team.irpo.' >> /var/lib/bind/etc/zone/2.168.192.in-addr.arpa
+chgrp named /var/lib/bind/etc/zone/2.168.192.in-addr.arpa
+chmod 640 /var/lib/bind/etc/zone/2.168.192.in-addr.arpa
+echo '$TTL 3600' > /var/lib/bind/etc/zone/4.168.192.in-addr.arpa
+echo '@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )' >> /var/lib/bind/etc/zone/4.168.192.in-addr.arpa
+echo '@ IN NS hq-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/4.168.192.in-addr.arpa
+echo '2 IN PTR br-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/4.168.192.in-addr.arpa
+echo '1 IN PTR br-rtr.au-team.irpo.' >> /var/lib/bind/etc/zone/4.168.192.in-addr.arpa
+chgrp named /var/lib/bind/etc/zone/4.168.192.in-addr.arpa
+chmod 640 /var/lib/bind/etc/zone/4.168.192.in-addr.arpa
+echo '$TTL 3600' > /var/lib/bind/etc/zone/12.16.172.in-addr.arpa
+echo '@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )' >> /var/lib/bind/etc/zone/12.16.172.in-addr.arpa
+echo '@ IN NS hq-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/12.16.172.in-addr.arpa
+echo '1 IN PTR isp.au-team.irpo.' >> /var/lib/bind/etc/zone/12.16.172.in-addr.arpa
+echo '2 IN PTR hq-wan.au-team.irpo.' >> /var/lib/bind/etc/zone/12.16.172.in-addr.arpa
+chgrp named /var/lib/bind/etc/zone/12.16.172.in-addr.arpa
+chmod 640 /var/lib/bind/etc/zone/12.16.172.in-addr.arpa
+echo '$TTL 3600' > /var/lib/bind/etc/zone/22.16.172.in-addr.arpa
+echo '@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )' >> /var/lib/bind/etc/zone/22.16.172.in-addr.arpa
+echo '@ IN NS hq-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/22.16.172.in-addr.arpa
+echo '1 IN PTR isp-br.au-team.irpo.' >> /var/lib/bind/etc/zone/22.16.172.in-addr.arpa
+echo '2 IN PTR br-wan.au-team.irpo.' >> /var/lib/bind/etc/zone/22.16.172.in-addr.arpa
+chgrp named /var/lib/bind/etc/zone/22.16.172.in-addr.arpa
+chmod 640 /var/lib/bind/etc/zone/22.16.172.in-addr.arpa
+echo '$TTL 3600' > /var/lib/bind/etc/zone/3.168.192.in-addr.arpa
+echo '@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )' >> /var/lib/bind/etc/zone/3.168.192.in-addr.arpa
+echo '@ IN NS hq-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/3.168.192.in-addr.arpa
+echo '1 IN PTR mgmt-gw.au-team.irpo.' >> /var/lib/bind/etc/zone/3.168.192.in-addr.arpa
+chgrp named /var/lib/bind/etc/zone/3.168.192.in-addr.arpa
+chmod 640 /var/lib/bind/etc/zone/3.168.192.in-addr.arpa
+echo '$TTL 3600' > /var/lib/bind/etc/zone/10.10.10.in-addr.arpa
+echo '@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )' >> /var/lib/bind/etc/zone/10.10.10.in-addr.arpa
+echo '@ IN NS hq-srv.au-team.irpo.' >> /var/lib/bind/etc/zone/10.10.10.in-addr.arpa
+echo '1 IN PTR hq-gre.au-team.irpo.' >> /var/lib/bind/etc/zone/10.10.10.in-addr.arpa
+echo '2 IN PTR br-gre.au-team.irpo.' >> /var/lib/bind/etc/zone/10.10.10.in-addr.arpa
+chgrp named /var/lib/bind/etc/zone/10.10.10.in-addr.arpa
+chmod 640 /var/lib/bind/etc/zone/10.10.10.in-addr.arpa
+systemctl enable bind
+systemctl restart bind
+host hq-srv.au-team.irpo 192.168.1.2
+echo 'search au-team.irpo' > /etc/net/ifaces/ens18/resolv.conf
+echo 'nameserver 192.168.1.2' >> /etc/net/ifaces/ens18/resolv.conf
+systemctl restart network
+apt-get install -y nfs-server nfs-utils apache2 </dev/null
+mkdir -p /srv/nfs /var/www/html
+chmod 1777 /srv/nfs
+grep -Fqx '/srv/nfs 192.168.2.0/29(rw,sync,root_squash,no_subtree_check)' /etc/exports || echo '/srv/nfs 192.168.2.0/29(rw,sync,root_squash,no_subtree_check)' >> /etc/exports
+systemctl enable --now nfs-server
+exportfs -rav
+echo '<!doctype html>' > /var/www/html/index.html
+echo '<html lang="en">' >> /var/www/html/index.html
+echo '<head>' >> /var/www/html/index.html
+echo '  <meta charset="utf-8">' >> /var/www/html/index.html
+echo '  <title>Office directory</title>' >> /var/www/html/index.html
+echo '  <style>body{font:20px sans-serif;margin:10%;color:#16334b}select{font:inherit}</style>' >> /var/www/html/index.html
+echo '</head>' >> /var/www/html/index.html
+echo '<body>' >> /var/www/html/index.html
+echo '  <h1>Office directory</h1>' >> /var/www/html/index.html
+echo '  <label for="office">Office</label>' >> /var/www/html/index.html
+echo '  <select id="office">' >> /var/www/html/index.html
+echo '    <option value="HQ-SRV / 192.168.1.2">HQ</option>' >> /var/www/html/index.html
+echo '    <option value="BR-SRV / 192.168.4.2">BR</option>' >> /var/www/html/index.html
+echo '  </select>' >> /var/www/html/index.html
+echo '  <p id="result">HQ-SRV / 192.168.1.2</p>' >> /var/www/html/index.html
+echo '  <script>' >> /var/www/html/index.html
+echo '    const office = document.getElementById("office");' >> /var/www/html/index.html
+echo '    office.onchange = () => {' >> /var/www/html/index.html
+echo '      document.getElementById("result").textContent = office.value;' >> /var/www/html/index.html
+echo '    };' >> /var/www/html/index.html
+echo '  </script>' >> /var/www/html/index.html
+echo '</body>' >> /var/www/html/index.html
+echo '</html>' >> /var/www/html/index.html
+systemctl enable --now httpd2
+echo HQ-SRV-DONE
+END_HQ_SRV
+
+===== HQ-CLI =====
+bash -e -o pipefail <<'END_HQ_CLI'
+test "$(id -u)" = 0
+ip link show ens18 >/dev/null
+hostnamectl set-hostname hq-cli.au-team.irpo
+timedatectl set-timezone Europe/Moscow
+backup=$(mktemp -d /root/ticket2.XXXXXXXX)
+echo "$backup"
+cp -a /etc/net "$backup/"
+ip link show ens18 >/dev/null
+mkdir -p /etc/net/ifaces/ens18/
+echo TYPE=eth > /etc/net/ifaces/ens18/options
+echo BOOTPROTO=dhcp >> /etc/net/ifaces/ens18/options
+echo ONBOOT=yes >> /etc/net/ifaces/ens18/options
+if test -f /etc/net/ifaces/ens18/ipv4address; then mv /etc/net/ifaces/ens18/ipv4address "$backup/ens18-ipv4address"; fi
+if test -f /etc/net/ifaces/ens18/ipv4route; then mv /etc/net/ifaces/ens18/ipv4route "$backup/ens18-ipv4route"; fi
+systemctl restart network
+ip -br -4 addr
+ip route
+ip -br -4 addr show ens18 | grep -F 192.168.2.2/29 || echo "Check DHCP address in DNS and Ansible"
+apt-get update </dev/null
+apt-get install -y openssh-server python3 </dev/null
+id user >/dev/null 2>&1 || useradd -m user
+echo 'user:P@ssw0rd' | chpasswd
+systemctl enable sshd
+systemctl restart sshd
+apt-get install -y nfs-utils nfs-clients </dev/null
+mkdir -p /mnt/nfs
+grep -Fqx '192.168.1.2:/srv/nfs /mnt/nfs nfs rw,_netdev,nofail,x-systemd.automount 0 0' /etc/fstab || echo '192.168.1.2:/srv/nfs /mnt/nfs nfs rw,_netdev,nofail,x-systemd.automount 0 0' >> /etc/fstab
+systemctl daemon-reload
+systemctl start mnt-nfs.automount
+timeout 20 ls /mnt/nfs
+findmnt /mnt/nfs
+echo HQ-CLI-DONE
+END_HQ_CLI
+
+===== BR-SRV =====
+bash -e -o pipefail <<'END_BR_SRV'
+test "$(id -u)" = 0
+ip link show ens18 >/dev/null
+hostnamectl set-hostname br-srv.au-team.irpo
+timedatectl set-timezone Europe/Moscow
+backup=$(mktemp -d /root/ticket2.XXXXXXXX)
+echo "$backup"
+cp -a /etc/net "$backup/"
+ip link show ens18 >/dev/null
+mkdir -p /etc/net/ifaces/ens18/
+echo TYPE=eth > /etc/net/ifaces/ens18/options
+echo BOOTPROTO=static >> /etc/net/ifaces/ens18/options
+echo ONBOOT=yes >> /etc/net/ifaces/ens18/options
+echo 192.168.4.2/29 > /etc/net/ifaces/ens18/ipv4address
+echo 'default via 192.168.4.1' > /etc/net/ifaces/ens18/ipv4route
+echo 'search au-team.irpo' > /etc/net/ifaces/ens18/resolv.conf
+echo 'nameserver 192.168.1.2' >> /etc/net/ifaces/ens18/resolv.conf
+systemctl restart network
+ip -br -4 addr
+ip route
+if test -e /var/lib/samba/private/sam.ldb; then echo "Domain exists"; exit 1; fi
+apt-get update </dev/null
+apt-get install -y openssh-server python3 sudo </dev/null
+id user >/dev/null 2>&1 || useradd -m user
+echo 'user:P@ssw0rd' | chpasswd
+usermod -aG wheel user
+cp -p /etc/sudoers "$backup/"
+grep -Fqx 'user ALL=(ALL:ALL) NOPASSWD: ALL' /etc/sudoers || echo 'user ALL=(ALL:ALL) NOPASSWD: ALL' >> /etc/sudoers
+visudo -c || { cp -p "$backup/sudoers" /etc/sudoers; exit 1; }
+cp -p /etc/openssh/sshd_config "$backup/"
+echo 'Authorized access only' > /etc/openssh/ssh-banner
+echo 'Port 2026' > /etc/openssh/sshd_config
+echo 'Banner /etc/openssh/ssh-banner' >> /etc/openssh/sshd_config
+grep -Eiv '^[[:space:]]*(Port|Banner)[[:space:]=]' "$backup/sshd_config" >> /etc/openssh/sshd_config || test $? = 1
+sshd -t || { cp -p "$backup/sshd_config" /etc/openssh/sshd_config; exit 1; }
+systemctl enable sshd
+systemctl restart sshd
+apt-get install -y task-samba-dc bind-utils </dev/null
+systemctl disable --now smb nmb krb5kdc slapd bind 2>/dev/null || true
+if test -f /etc/samba/smb.conf; then mv /etc/samba/smb.conf "$backup/"; fi
+samba-tool domain provision --realm=AU-TEAM.IRPO --domain=AU-TEAM --server-role=dc --dns-backend=SAMBA_INTERNAL --option='dns forwarder=192.168.1.2' --adminpass='Admin@2026'
+cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+systemctl enable --now samba
+echo 'search au-team.irpo' > /etc/net/ifaces/ens18/resolv.conf
+echo 'nameserver 127.0.0.1' >> /etc/net/ifaces/ens18/resolv.conf
+systemctl restart network
+sleep 3
+host -t SRV _ldap._tcp.au-team.irpo 127.0.0.1
+echo 'Admin@2026' | kinit Administrator@AU-TEAM.IRPO
+samba-tool group add hq
+samba-tool user create hquser1 P@ssw0rd
+samba-tool user create hquser2 P@ssw0rd
+samba-tool user create hquser3 P@ssw0rd
+samba-tool user create hquser4 P@ssw0rd
+samba-tool user create hquser5 P@ssw0rd
+samba-tool group addmembers hq hquser1,hquser2,hquser3,hquser4,hquser5
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-srv A 192.168.1.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-rtr A 192.168.1.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-cli A 192.168.2.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo br-rtr A 192.168.4.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo isp A 172.16.12.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo isp-br A 172.16.22.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-wan A 172.16.12.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo br-wan A 172.16.22.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo mgmt-gw A 192.168.3.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-gre A 10.10.10.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo br-gre A 10.10.10.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo web CNAME hq-srv.au-team.irpo. --use-kerberos=required
+kdestroy
+samba-tool group listmembers hq
+apt-get install -y ansible sshpass python3-module-paramiko </dev/null
+mkdir -p /etc/ansible
+echo '[defaults]' > /etc/ansible/ansible.cfg
+echo 'inventory = /etc/ansible/hosts' >> /etc/ansible/ansible.cfg
+echo 'interpreter_python = auto_silent' >> /etc/ansible/ansible.cfg
+echo '[linux]' > /etc/ansible/hosts
+echo 'hq-srv ansible_host=192.168.1.2 ansible_port=2026 ansible_user=user' >> /etc/ansible/hosts
+echo 'hq-cli ansible_host=192.168.2.2 ansible_user=user' >> /etc/ansible/hosts
+echo '' >> /etc/ansible/hosts
+echo '[routers]' >> /etc/ansible/hosts
+echo 'hq-rtr ansible_host=192.168.1.1' >> /etc/ansible/hosts
+echo 'br-rtr ansible_host=192.168.4.1' >> /etc/ansible/hosts
+echo '' >> /etc/ansible/hosts
+echo '[routers:vars]' >> /etc/ansible/hosts
+echo ansible_user=net_admin >> /etc/ansible/hosts
+echo ansible_connection=ansible.netcommon.network_cli >> /etc/ansible/hosts
+echo ansible_network_os=cisco.ios.ios >> /etc/ansible/hosts
+cd /etc/ansible
+ansible-inventory --graph
+ansible-galaxy collection install ansible.netcommon cisco.ios
+echo BR-SRV-DONE
+END_BR_SRV
