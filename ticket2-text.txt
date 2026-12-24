@@ -1,0 +1,1171 @@
+TICKET 02   /   ALT LINUX + ECOROUTER   /   VIM EDITION
+au-team.irpo     Lab only. Use the VM console as root. Read each block first.
+
+[TERMINAL]   Run commands on the named VM, one line at a time.
+[ROUTER]     Start at the # prompt. Use enable if you see >.
+[VIM]        Run the editor command. Paste ONLY the lines between the markers.
+             NEW or REPLACE   Esc, :set paste, Enter, ggdG, i, paste.
+             APPEND           Esc, :set paste, Enter, G, o, paste once.
+             EDIT             Keep other settings. Change matching lines in place.
+             SAVE             Esc, :wq, Enter. Discard with Esc, :q!, Enter.
+[INPUT]      Enter at a prompt. Do not copy labels or markers.
+[CHECK]      Run after the change. Stop and fix errors before continuing.
+
+HQ-SRV  192.168.1.2/28   GW 192.168.1.1   VLAN 10
+HQ-CLI  192.168.2.2/29   GW 192.168.2.1   VLAN 20 (verify DHCP lease)
+MGMT    192.168.3.0/30    GW 192.168.3.1    VLAN 90
+BR-SRV  192.168.4.2/29     GW 192.168.4.1
+ISP     ens18 upstream     ens19 172.16.12.1/30     ens20 172.16.22.1/30
+WAN     HQ-RTR 172.16.12.2/30    BR-RTR 172.16.22.2/30
+GRE     HQ-RTR 10.10.10.1/30    BR-RTR 10.10.10.2/30
+
+The sample passwords are public lab values. Never reuse them elsewhere.
+Use the actual disk names, network adapters and addresses on your lab VMs.
+
+
+WAN variant: TEXT. Do not mix the two variants. Point-to-point links use /30.
+
+================================================================
+01   NAMES AND IPV4
+================================================================
+
+--- ISP ---
+
+[TERMINAL]
+hostnamectl set-hostname isp.au-team.irpo
+
+[CHECK]
+ip -br addr
+ip route get 1.1.1.1
+
+Keep the existing upstream connection on ens18. Configure LAN ports in task 02.
+
+--- BR-RTR ---
+
+[ROUTER]
+configure terminal
+hostname br-rtr
+ip domain-name au-team.irpo
+interface int1
+ip address 192.168.4.1/29
+exit
+port te1
+service-instance te1/int1
+encapsulation untagged
+connect ip interface int1
+exit
+exit
+write memory
+exit
+
+--- HQ-RTR ---
+
+[ROUTER]
+configure terminal
+hostname hq-rtr
+ip domain-name au-team.irpo
+interface vl10
+ip address 192.168.1.1/28
+exit
+interface vl20
+ip address 192.168.2.1/29
+exit
+interface vl90
+ip address 192.168.3.1/30
+exit
+write memory
+exit
+
+--- HQ-SRV ---
+
+[TERMINAL]
+hostnamectl set-hostname hq-srv.au-team.irpo
+ip -br addr
+
+[TERMINAL]
+mkdir -p /etc/net/ifaces/ens18/
+
+[VIM] EDIT these keys or add them. Keep unrelated keys.
+vim /etc/net/ifaces/ens18/options
+>>> BEGIN >>>
+TYPE=eth
+BOOTPROTO=static
+ONBOOT=yes
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens18/ipv4address
+>>> BEGIN >>>
+192.168.1.2/28
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens18/ipv4route
+>>> BEGIN >>>
+default via 192.168.1.1
+<<< END <<<
+
+[TERMINAL]
+systemctl restart network
+
+[CHECK]
+ip -br addr
+ip route
+
+--- HQ-CLI ---
+
+[TERMINAL]
+hostnamectl set-hostname hq-cli.au-team.irpo
+ip -br addr
+
+[TERMINAL]
+mkdir -p /etc/net/ifaces/ens18/
+
+[VIM] EDIT these keys or add them. Keep unrelated keys.
+vim /etc/net/ifaces/ens18/options
+>>> BEGIN >>>
+TYPE=eth
+BOOTPROTO=static
+ONBOOT=yes
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens18/ipv4address
+>>> BEGIN >>>
+192.168.2.2/29
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens18/ipv4route
+>>> BEGIN >>>
+default via 192.168.2.1
+<<< END <<<
+
+[TERMINAL]
+systemctl restart network
+
+[CHECK]
+ip -br addr
+ip route
+
+--- BR-SRV ---
+
+[TERMINAL]
+hostnamectl set-hostname br-srv.au-team.irpo
+ip -br addr
+
+[TERMINAL]
+mkdir -p /etc/net/ifaces/ens18/
+
+[VIM] EDIT these keys or add them. Keep unrelated keys.
+vim /etc/net/ifaces/ens18/options
+>>> BEGIN >>>
+TYPE=eth
+BOOTPROTO=static
+ONBOOT=yes
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens18/ipv4address
+>>> BEGIN >>>
+192.168.4.2/29
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens18/ipv4route
+>>> BEGIN >>>
+default via 192.168.4.1
+<<< END <<<
+
+[TERMINAL]
+systemctl restart network
+
+[CHECK]
+ip -br addr
+ip route
+
+HQ gateways need the VLAN configuration in task 03 before they can answer.
+
+
+================================================================
+02   ISP, FORWARDING AND PAT
+================================================================
+
+--- ISP ---
+
+[TERMINAL]
+mkdir -p /etc/net/ifaces/ens18
+
+[VIM] EDIT upstream settings. Leave DHCP in place if already working.
+vim /etc/net/ifaces/ens18/options
+>>> BEGIN >>>
+TYPE=eth
+BOOTPROTO=dhcp
+ONBOOT=yes
+<<< END <<<
+
+If switching from a static WAN, move only obsolete static files out of ens18.
+Keep the upstream separate from all office LANs.
+
+
+[TERMINAL]
+mkdir -p /etc/net/ifaces/ens19/
+
+[VIM] EDIT these keys or add them. Keep unrelated keys.
+vim /etc/net/ifaces/ens19/options
+>>> BEGIN >>>
+TYPE=eth
+BOOTPROTO=static
+ONBOOT=yes
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens19/ipv4address
+>>> BEGIN >>>
+172.16.12.1/30
+<<< END <<<
+
+[TERMINAL]
+mkdir -p /etc/net/ifaces/ens20/
+
+[VIM] EDIT these keys or add them. Keep unrelated keys.
+vim /etc/net/ifaces/ens20/options
+>>> BEGIN >>>
+TYPE=eth
+BOOTPROTO=static
+ONBOOT=yes
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens20/ipv4address
+>>> BEGIN >>>
+172.16.22.1/30
+<<< END <<<
+
+[VIM] EDIT existing key or APPEND once
+vim /etc/net/sysctl.conf
+>>> BEGIN >>>
+net.ipv4.ip_forward = 1
+<<< END <<<
+
+[TERMINAL]
+systemctl restart network
+
+[CHECK]
+ip -br addr
+ip route
+
+[TERMINAL]
+sysctl -w net.ipv4.ip_forward=1
+apt-get update
+apt-get install -y iptables
+
+On a fresh ISP, add each NAT rule once. Check existing rules first.
+
+[CHECK]
+iptables -t nat -S POSTROUTING
+
+[TERMINAL]
+iptables -t nat -A POSTROUTING -s 172.16.12.0/30 -o ens18 -j MASQUERADE
+iptables -t nat -A POSTROUTING -s 172.16.22.0/30 -o ens18 -j MASQUERADE
+iptables-save > /etc/sysconfig/iptables
+systemctl enable --now iptables
+
+--- BR-RTR ---
+
+[ROUTER]
+configure terminal
+interface isp
+ip address 172.16.22.2/30
+exit
+ip route 0.0.0.0/0 172.16.22.1
+port te0
+service-instance te0/isp
+encapsulation untagged
+connect ip interface isp
+exit
+exit
+write memory
+exit
+
+--- HQ-RTR ---
+
+[ROUTER]
+configure terminal
+interface isp
+ip address 172.16.12.2/30
+exit
+ip route 0.0.0.0/0 172.16.12.1
+port te0
+service-instance te0/isp
+encapsulation untagged
+connect ip interface isp
+exit
+exit
+write memory
+exit
+
+--- HQ-RTR and BR-RTR ---
+
+[CHECK] Stop ping with Ctrl+C.
+show ip route static
+ping 1.1.1.1
+
+
+================================================================
+03   ACCOUNTS AND VLANS
+================================================================
+
+--- BR-RTR ---
+
+[ROUTER]
+configure terminal
+username net_admin
+password P@ssw0rd
+role admin
+exit
+write memory
+exit
+
+--- HQ-RTR ---
+
+[ROUTER]
+configure terminal
+username net_admin
+password P@ssw0rd
+role admin
+exit
+write memory
+exit
+
+--- HQ-SRV and BR-SRV ---
+
+[TERMINAL]
+useradd -m user
+passwd user
+
+[INPUT] P@ssw0rd twice. Skip useradd if the account already exists.
+
+[TERMINAL]
+usermod -aG wheel user
+
+[VIM] APPEND once at the end on the isolated lab VMs only
+EDITOR=vim visudo -f /etc/sudoers
+>>> BEGIN >>>
+user ALL=(ALL:ALL) NOPASSWD: ALL
+<<< END <<<
+
+[CHECK]
+visudo -c
+id user
+sudo -l -U user
+
+--- HQ-RTR ---
+
+[ROUTER]
+configure terminal
+port te1
+service-instance te1/vl10
+encapsulation dot1q 10 exact
+rewrite pop 1
+connect ip interface vl10
+exit
+exit
+port te1
+service-instance te1/vl20
+encapsulation dot1q 20 exact
+rewrite pop 1
+connect ip interface vl20
+exit
+exit
+port te1
+service-instance te1/vl90
+encapsulation dot1q 90 exact
+rewrite pop 1
+connect ip interface vl90
+exit
+exit
+write memory
+exit
+
+The virtual switch must carry tagged 10, 20 and 90 on HQ-RTR te1.
+HQ-SRV and HQ-CLI use access VLANs 10 and 20 respectively.
+
+--- HQ-SRV ---
+
+[CHECK]
+ping -c 3 192.168.1.1
+
+--- HQ-CLI ---
+
+[CHECK]
+ping -c 3 192.168.2.1
+
+
+Proxmox example: use one VLAN-aware bridge on the HQ LAN. HQ-RTR te1 is a trunk
+with tags 10,20,90 allowed and no access tag. Set the HQ-SRV NIC tag to 10,
+HQ-CLI to 20 and the management NIC to 90. Leave guest ens18 untagged.
+Optional management endpoint: 192.168.3.2/30, gateway 192.168.3.1.
+Do not place ISP or BR LAN on this bridge.
+
+================================================================
+04   SSH ON PORT 2026
+================================================================
+
+--- HQ-SRV and BR-SRV ---
+
+[VIM] NEW / REPLACE
+vim /etc/openssh/ssh-banner
+>>> BEGIN >>>
+Authorized access only
+<<< END <<<
+
+[VIM] EDIT global settings above Match. Remove conflicting active entries.
+vim /etc/openssh/sshd_config
+>>> BEGIN >>>
+Port 2026
+Banner /etc/openssh/ssh-banner
+<<< END <<<
+
+[CHECK]
+sshd -t
+
+Only restart if the check succeeded. Keep the console open.
+
+[TERMINAL]
+systemctl restart sshd
+
+[CHECK]
+ss -lnt | grep 2026
+
+--- HQ-CLI ---
+
+[CHECK]
+ssh -p 2026 user@192.168.1.2
+
+
+[CHECK] After routing works, also test the branch.
+ssh -p 2026 user@192.168.4.2
+
+================================================================
+05   GRE
+================================================================
+
+--- BR-RTR ---
+
+[ROUTER]
+configure terminal
+interface tunnel.0
+ip address 10.10.10.2/30
+ip tunnel 172.16.22.2 172.16.12.2 mode gre
+exit
+write memory
+exit
+
+--- HQ-RTR ---
+
+[ROUTER]
+configure terminal
+interface tunnel.0
+ip address 10.10.10.1/30
+ip tunnel 172.16.12.2 172.16.22.2 mode gre
+exit
+write memory
+exit
+
+--- BR-RTR ---
+
+[CHECK]
+ping 10.10.10.1
+
+
+================================================================
+06   OSPF AND AUTHENTICATION
+================================================================
+
+--- BR-RTR ---
+
+[ROUTER]
+configure terminal
+router ospf 1
+ospf router-id 10.10.10.2
+passive-interface default
+no passive-interface tunnel.0
+network 10.10.10.0/30 area 0
+network 192.168.4.0/29 area 0
+exit
+interface tunnel.0
+ip ospf authentication message-digest
+ip ospf message-digest-key 1 md5 P@ssw0rd
+exit
+write memory
+exit
+
+--- HQ-RTR ---
+
+[ROUTER]
+configure terminal
+router ospf 1
+ospf router-id 10.10.10.1
+passive-interface default
+no passive-interface tunnel.0
+network 10.10.10.0/30 area 0
+network 192.168.1.0/28 area 0
+network 192.168.2.0/29 area 0
+network 192.168.3.0/30 area 0
+exit
+interface tunnel.0
+ip ospf authentication message-digest
+ip ospf message-digest-key 1 md5 P@ssw0rd
+exit
+write memory
+exit
+
+--- HQ-RTR and BR-RTR ---
+
+[CHECK]
+show ip ospf neighbor
+show ip route ospf
+
+Expect one FULL neighbor. Record the tunnel interface, area and authentication method.
+
+
+================================================================
+07   OFFICE NAT
+================================================================
+
+--- BR-RTR ---
+
+[ROUTER]
+configure terminal
+interface isp
+ip nat outside
+exit
+interface int1
+ip nat inside
+exit
+ip nat pool BR-Net 192.168.4.1-192.168.4.6
+ip nat source dynamic inside-to-outside pool BR-Net overload interface isp
+write memory
+exit
+
+--- HQ-RTR ---
+
+[ROUTER]
+configure terminal
+interface isp
+ip nat outside
+exit
+interface vl10
+ip nat inside
+exit
+ip nat pool VLAN10 192.168.1.1-192.168.1.14
+ip nat source dynamic inside-to-outside pool VLAN10 overload interface isp
+interface vl20
+ip nat inside
+exit
+ip nat pool VLAN20 192.168.2.1-192.168.2.6
+ip nat source dynamic inside-to-outside pool VLAN20 overload interface isp
+interface vl90
+ip nat inside
+exit
+ip nat pool VLAN90 192.168.3.1-192.168.3.2
+ip nat source dynamic inside-to-outside pool VLAN90 overload interface isp
+write memory
+exit
+
+--- HQ-SRV and BR-SRV ---
+
+[CHECK]
+ping -c 3 1.1.1.1
+
+
+================================================================
+08   DHCP VLAN 20
+================================================================
+
+--- HQ-RTR ---
+
+[ROUTER]
+configure terminal
+ip pool VLAN20 192.168.2.2-192.168.2.6
+dhcp-server 1
+pool VLAN20 1
+mask 29
+gateway 192.168.2.1
+dns 192.168.1.2
+domain-name au-team.irpo
+exit
+exit
+interface vl20
+dhcp-server 1
+exit
+write memory
+exit
+
+--- HQ-CLI ---
+
+[VIM] EDIT these keys
+vim /etc/net/ifaces/ens18/options
+>>> BEGIN >>>
+TYPE=eth
+BOOTPROTO=dhcp
+ONBOOT=yes
+<<< END <<<
+
+Move the static files once. Skip a missing file. Do not overwrite an existing backup.
+
+[TERMINAL]
+mv -n /etc/net/ifaces/ens18/ipv4address /etc/net/ifaces/ens18/ipv4address.static
+mv -n /etc/net/ifaces/ens18/ipv4route /etc/net/ifaces/ens18/ipv4route.static
+
+[TERMINAL]
+systemctl restart network
+
+[CHECK]
+ip -br addr
+ip route
+
+[CHECK]
+cat /etc/resolv.conf
+
+Record the lease. If the last octet differs from 2, change the HQ-CLI A and PTR records below and the inventory in task 14.
+
+
+================================================================
+09   DNS ON HQ-SRV
+================================================================
+
+--- HQ-SRV ---
+
+[TERMINAL]
+apt-get update
+apt-get install -y bind bind-utils
+mkdir -p /var/lib/bind/etc/zone
+
+[VIM] EDIT options. Keep unrelated distribution settings. Use one options block.
+vim /var/lib/bind/etc/options.conf
+>>> BEGIN >>>
+options {
+    directory "/etc/zone";
+    listen-on { 127.0.0.1; 192.168.1.2; };
+    allow-query { localhost; 192.168.1.0/28; 192.168.2.0/29; 192.168.3.0/30; 192.168.4.0/29; };
+    recursion yes;
+    forwarders { 77.88.8.7; 77.88.8.3; };
+};
+<<< END <<<
+
+[VIM] APPEND once outside other blocks
+vim /var/lib/bind/etc/rfc1912.conf
+>>> BEGIN >>>
+include "/etc/ticket2.conf";
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /var/lib/bind/etc/ticket2.conf
+>>> BEGIN >>>
+zone "au-team.irpo" { type master; file "au-team.irpo"; };
+zone "1.168.192.in-addr.arpa" { type master; file "1.168.192.in-addr.arpa"; };
+zone "2.168.192.in-addr.arpa" { type master; file "2.168.192.in-addr.arpa"; };
+zone "4.168.192.in-addr.arpa" { type master; file "4.168.192.in-addr.arpa"; };
+zone "12.16.172.in-addr.arpa" { type master; file "12.16.172.in-addr.arpa"; };
+zone "22.16.172.in-addr.arpa" { type master; file "22.16.172.in-addr.arpa"; };
+zone "3.168.192.in-addr.arpa" { type master; file "3.168.192.in-addr.arpa"; };
+zone "10.10.10.in-addr.arpa" { type master; file "10.10.10.in-addr.arpa"; };
+<<< END <<<
+
+Use the actual HQ-CLI lease for both A and PTR. Increase the serial after each edit.
+
+[VIM] NEW / REPLACE
+vim /var/lib/bind/etc/zone/au-team.irpo
+>>> BEGIN >>>
+$TTL 3600
+@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )
+@ IN NS hq-srv.au-team.irpo.
+hq-srv IN A 192.168.1.2
+hq-rtr IN A 192.168.1.1
+hq-cli IN A 192.168.2.2
+br-srv IN A 192.168.4.2
+br-rtr IN A 192.168.4.1
+isp IN A 172.16.12.1
+isp-br IN A 172.16.22.1
+hq-wan IN A 172.16.12.2
+br-wan IN A 172.16.22.2
+mgmt-gw IN A 192.168.3.1
+hq-gre IN A 10.10.10.1
+br-gre IN A 10.10.10.2
+web IN CNAME hq-srv
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /var/lib/bind/etc/zone/1.168.192.in-addr.arpa
+>>> BEGIN >>>
+$TTL 3600
+@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )
+@ IN NS hq-srv.au-team.irpo.
+2 IN PTR hq-srv.au-team.irpo.
+1 IN PTR hq-rtr.au-team.irpo.
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /var/lib/bind/etc/zone/2.168.192.in-addr.arpa
+>>> BEGIN >>>
+$TTL 3600
+@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )
+@ IN NS hq-srv.au-team.irpo.
+2 IN PTR hq-cli.au-team.irpo.
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /var/lib/bind/etc/zone/4.168.192.in-addr.arpa
+>>> BEGIN >>>
+$TTL 3600
+@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )
+@ IN NS hq-srv.au-team.irpo.
+2 IN PTR br-srv.au-team.irpo.
+1 IN PTR br-rtr.au-team.irpo.
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /var/lib/bind/etc/zone/12.16.172.in-addr.arpa
+>>> BEGIN >>>
+$TTL 3600
+@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )
+@ IN NS hq-srv.au-team.irpo.
+1 IN PTR isp.au-team.irpo.
+2 IN PTR hq-wan.au-team.irpo.
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /var/lib/bind/etc/zone/22.16.172.in-addr.arpa
+>>> BEGIN >>>
+$TTL 3600
+@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )
+@ IN NS hq-srv.au-team.irpo.
+1 IN PTR isp-br.au-team.irpo.
+2 IN PTR br-wan.au-team.irpo.
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /var/lib/bind/etc/zone/3.168.192.in-addr.arpa
+>>> BEGIN >>>
+$TTL 3600
+@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )
+@ IN NS hq-srv.au-team.irpo.
+1 IN PTR mgmt-gw.au-team.irpo.
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /var/lib/bind/etc/zone/10.10.10.in-addr.arpa
+>>> BEGIN >>>
+$TTL 3600
+@ IN SOA hq-srv.au-team.irpo. hostmaster.au-team.irpo. ( 2026122401 3600 900 604800 3600 )
+@ IN NS hq-srv.au-team.irpo.
+1 IN PTR hq-gre.au-team.irpo.
+2 IN PTR br-gre.au-team.irpo.
+<<< END <<<
+
+[TERMINAL]
+cd /var/lib/bind/etc
+chgrp named options.conf ticket2.conf rfc1912.conf
+chgrp named zone/au-team.irpo zone/*.in-addr.arpa
+chmod 640 zone/au-team.irpo zone/*.in-addr.arpa
+systemctl enable bind
+systemctl restart bind
+
+[CHECK]
+host br-srv.au-team.irpo 192.168.1.2
+host 192.168.4.2 192.168.1.2
+host web.au-team.irpo 192.168.1.2
+
+--- HQ-SRV and BR-SRV ---
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens18/resolv.conf
+>>> BEGIN >>>
+search au-team.irpo
+nameserver 192.168.1.2
+<<< END <<<
+
+[TERMINAL]
+systemctl restart network
+
+--- HQ-CLI ---
+
+[CHECK]
+cat /etc/resolv.conf
+getent hosts br-srv.au-team.irpo
+
+================================================================
+10   TIME ZONE
+================================================================
+
+--- BR-RTR ---
+
+[ROUTER]
+configure terminal
+ntp timezone utc+3
+write memory
+exit
+
+--- HQ-RTR ---
+
+[ROUTER]
+configure terminal
+ntp timezone utc+3
+write memory
+exit
+
+--- ISP, HQ-SRV, BR-SRV and HQ-CLI ---
+
+[TERMINAL]
+timedatectl set-timezone Europe/Moscow
+
+[CHECK]
+timedatectl
+
+Confirm that HQ-SRV and BR-SRV clocks agree before setting up Kerberos.
+
+================================================================
+11   SAMBA AD DC
+================================================================
+
+--- BR-SRV ---
+
+[TERMINAL]
+apt-get update
+apt-get install -y task-samba-dc bind-utils
+
+[CHECK]
+hostname -f
+ls -la /var/lib/samba/private/
+ls -l /etc/samba/smb.conf
+
+Stop if a domain already exists. On a clean VM, stop only installed conflicting services. Move smb.conf only if present.
+
+[TERMINAL]
+systemctl disable --now smb nmb krb5kdc slapd bind
+mv -n /etc/samba/smb.conf /etc/samba/smb.conf.pre-m2
+samba-tool domain provision --interactive
+
+[INPUT] Answer the prompts individually.
+Realm               AU-TEAM.IRPO
+Domain              AU-TEAM
+Server role         dc
+DNS backend         SAMBA_INTERNAL
+DNS forwarder       192.168.1.2
+Administrator       Admin@2026   (example, enter twice)
+
+[TERMINAL]
+cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+systemctl enable --now samba
+
+[VIM] NEW / REPLACE
+vim /etc/net/ifaces/ens18/resolv.conf
+>>> BEGIN >>>
+search au-team.irpo
+nameserver 127.0.0.1
+<<< END <<<
+
+[TERMINAL]
+systemctl restart network
+
+[CHECK]
+cat /etc/resolv.conf
+host -t SRV _ldap._tcp.au-team.irpo 127.0.0.1
+kinit Administrator@AU-TEAM.IRPO
+klist
+
+[INPUT] kinit asks for the Administrator password.
+
+
+================================================================
+12   FIVE HQ USERS AND GROUP HQ
+================================================================
+
+--- BR-SRV ---
+
+[TERMINAL]
+samba-tool group add hq
+samba-tool user create hquser1 P@ssw0rd
+samba-tool user create hquser2 P@ssw0rd
+samba-tool user create hquser3 P@ssw0rd
+samba-tool user create hquser4 P@ssw0rd
+samba-tool user create hquser5 P@ssw0rd
+samba-tool group addmembers hq hquser1,hquser2,hquser3,hquser4,hquser5
+
+[CHECK]
+samba-tool group listmembers hq
+
+Samba is authoritative for the same domain as BIND. Add missing A records to Samba. Check the actual HQ-CLI lease first.
+
+[TERMINAL]
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-srv A 192.168.1.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-rtr A 192.168.1.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-cli A 192.168.2.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo br-rtr A 192.168.4.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo isp A 172.16.12.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo isp-br A 172.16.22.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-wan A 172.16.12.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo br-wan A 172.16.22.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo mgmt-gw A 192.168.3.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo hq-gre A 10.10.10.1 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo br-gre A 10.10.10.2 --use-kerberos=required
+samba-tool dns add br-srv.au-team.irpo au-team.irpo web CNAME hq-srv.au-team.irpo. --use-kerberos=required
+kdestroy
+
+[CHECK]
+host web.au-team.irpo 127.0.0.1
+samba-tool group listmembers hq
+
+Keep DHCP DNS at 192.168.1.2 as required by task 08. Samba uses its own DNS on BR-SRV.
+
+================================================================
+13   STORAGE ON HQ-SRV
+================================================================
+
+Assumption for task 13: two blank 1 GB disks, RAID 0 and NFS as in the labs.
+The ticket does not specify the RAID level. If disks are absent, skip RAID
+and use /srv/nfs instead of /raid/nfs throughout the NFS section.
+In that case skip the /raid mount check and keep the NFS client path /mnt/nfs.
+
+--- HQ-SRV ---
+
+[TERMINAL]
+apt-get update
+apt-get install -y mdadm parted e2fsprogs
+
+[CHECK]
+lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT
+cat /proc/mdstat
+findmnt /
+
+DANGER. The next steps erase both selected disks. /dev/sdb and /dev/sdc are EXAMPLES.
+Use only the two additional empty 1 GB disks. Verify their identity in Proxmox.
+Stop if either has partitions, signatures, mounts or data, or if md0 already exists.
+
+[CHECK]
+wipefs -n /dev/sdb
+wipefs -n /dev/sdc
+
+[TERMINAL]
+mdadm --create /dev/md0 --level=0 --raid-devices=2 /dev/sdb /dev/sdc
+mdadm --detail --brief /dev/md0
+
+If needed, copy the actual ARRAY line printed above into the file below. Keep its actual UUID.
+
+[VIM] APPEND the real ARRAY line once. Template only.
+vim /etc/mdadm.conf
+>>> BEGIN >>>
+ARRAY /dev/md0 metadata=1.2 UUID=REPLACE_WITH_MD_UUID
+<<< END <<<
+
+[TERMINAL]
+parted -s /dev/md0 mklabel gpt
+parted -s /dev/md0 mkpart primary ext4 1MiB 100%
+udevadm settle
+lsblk /dev/md0
+
+Confirm the new partition path before formatting. Use its filesystem UUID for fstab.
+
+[TERMINAL]
+mkfs.ext4 /dev/md0p1
+mkdir -p /raid
+blkid /dev/md0p1
+
+[VIM] APPEND once. Replace the placeholder with the ext4 UUID, without quotes.
+vim /etc/fstab
+>>> BEGIN >>>
+UUID=REPLACE_WITH_EXT4_UUID /raid ext4 defaults 0 2
+<<< END <<<
+
+[TERMINAL]
+systemctl daemon-reload
+mount /raid
+
+[CHECK]
+findmnt /raid
+cat /proc/mdstat
+
+--- HQ-SRV ---
+
+[CHECK]
+findmnt /raid
+
+Continue only if /raid is mounted from the new RAID partition.
+
+[TERMINAL]
+apt-get install -y nfs-server nfs-utils
+mkdir -p /raid/nfs
+chmod 1777 /raid/nfs
+
+[VIM] EDIT the /raid/nfs entry or APPEND once. Remove wider access to this share.
+vim /etc/exports
+>>> BEGIN >>>
+/raid/nfs 192.168.2.0/29(rw,sync,root_squash,no_subtree_check)
+<<< END <<<
+
+[TERMINAL]
+systemctl enable --now nfs-server
+exportfs -rav
+
+--- HQ-CLI ---
+
+[TERMINAL]
+apt-get install -y nfs-utils nfs-clients
+mkdir -p /mnt/nfs
+
+[VIM] APPEND once. Keep all existing entries.
+vim /etc/fstab
+>>> BEGIN >>>
+192.168.1.2:/raid/nfs /mnt/nfs nfs rw,_netdev,nofail,x-systemd.automount 0 0
+<<< END <<<
+
+[TERMINAL]
+systemctl daemon-reload
+systemctl start mnt-nfs.automount
+ls /mnt/nfs
+
+[CHECK]
+findmnt /mnt/nfs
+touch /mnt/nfs/hq-test
+
+Record the export path, permitted network and client mount in the report.
+
+
+================================================================
+14   ANSIBLE ON BR-SRV
+================================================================
+
+--- HQ-CLI ---
+
+[CHECK]
+ip -br -4 addr show ens18
+id user
+
+[TERMINAL] On HQ-CLI only, create a local account if it does not exist.
+useradd -m user
+passwd user
+
+[INPUT] Use a local lab password. The example uses P@ssw0rd.
+
+[TERMINAL]
+apt-get install -y openssh-server python3
+systemctl enable --now sshd
+
+--- HQ-SRV ---
+
+[TERMINAL]
+apt-get install -y python3
+
+--- HQ-RTR and BR-RTR ---
+
+Check SSH access for net_admin on the management interfaces. Use the SSH access policy of the lab image. Do not expose unrestricted management to the WAN.
+
+--- BR-SRV ---
+
+[TERMINAL]
+apt-get update
+apt-get install -y ansible sshpass python3-module-paramiko
+ansible-galaxy collection install ansible.netcommon cisco.ios
+mkdir -p /etc/ansible
+cd /etc/ansible
+
+[VIM] NEW / REPLACE
+vim /etc/ansible/ansible.cfg
+>>> BEGIN >>>
+[defaults]
+inventory = /etc/ansible/hosts
+interpreter_python = auto_silent
+<<< END <<<
+
+[VIM] NEW / REPLACE
+vim /etc/ansible/hosts
+>>> BEGIN >>>
+[linux]
+hq-srv ansible_host=192.168.1.2 ansible_port=2026 ansible_user=user
+hq-cli ansible_host=192.168.2.2 ansible_user=user
+
+[routers]
+hq-rtr ansible_host=192.168.1.1
+br-rtr ansible_host=192.168.4.1
+
+[routers:vars]
+ansible_user=net_admin
+ansible_connection=ansible.netcommon.network_cli
+ansible_network_os=cisco.ios.ios
+<<< END <<<
+
+Verify each fingerprint against the lab console. End each SSH session with exit. Use the actual DHCP lease in both places.
+
+[CHECK]
+ssh -p 2026 user@192.168.1.2
+ssh user@192.168.2.2
+ssh net_admin@192.168.1.1
+ssh net_admin@192.168.4.1
+
+[CHECK]
+cd /etc/ansible
+ansible-inventory --graph
+ansible linux -m ping -k
+ansible routers -m ansible.netcommon.cli_command -a 'command="show port brief"' -k
+
+Use separate -k runs per host if passwords differ. Use the CLI test for routers. Cisco IOS compatibility depends on the EcoRouter build.
+
+
+================================================================
+15   APACHE WEB APPLICATION
+================================================================
+
+--- HQ-SRV ---
+
+The ticket does not supply an application archive or require a database.
+This example serves an interactive office selector from Apache.
+
+[TERMINAL]
+apt-get update
+apt-get install -y apache2
+mkdir -p /var/www/html
+
+[VIM] NEW / REPLACE
+vim /var/www/html/index.html
+>>> BEGIN >>>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Office directory</title>
+  <style>body{font:20px sans-serif;margin:10%;color:#16334b}select{font:inherit}</style>
+</head>
+<body>
+  <h1>Office directory</h1>
+  <label for="office">Office</label>
+  <select id="office">
+    <option value="HQ-SRV / 192.168.1.2">HQ</option>
+    <option value="BR-SRV / 192.168.4.2">BR</option>
+  </select>
+  <p id="result">HQ-SRV / 192.168.1.2</p>
+  <script>
+    const office = document.getElementById("office");
+    office.onchange = () => {
+      document.getElementById("result").textContent = office.value;
+    };
+  </script>
+</body>
+</html>
+<<< END <<<
+
+[TERMINAL]
+chmod 644 /var/www/html/index.html
+systemctl enable --now httpd2
+
+[CHECK]
+curl http://127.0.0.1/index.html
+
+--- HQ-CLI ---
+
+[CHECK]
+curl http://web.au-team.irpo/index.html
+
+Open http://web.au-team.irpo/index.html and switch HQ to BR. Record the displayed server.
+If the teacher supplies an application, install its files instead.
